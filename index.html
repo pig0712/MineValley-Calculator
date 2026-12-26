@@ -6,31 +6,52 @@
   <meta name="theme-color" content="#202a23">
   <title>마인밸리 공방 · 제작·납품 계산기</title>
   <link rel="stylesheet" href="src/style.css">
+  <link rel="stylesheet" href="src/workshop.css">
   <script defer src="src/data/seed.js"></script>
   <script defer src="src/data/prices.js"></script>
+  <script defer src="src/data/market.js"></script>
   <script defer src="src/data/icons.js"></script>
   <script defer src="src/core/engine.js"></script>
   <script defer src="src/core/machines.js"></script>
+  <script defer src="src/core/processing.js"></script>
+  <script defer src="src/core/minerals.js"></script>
   <script defer src="src/core/store.js"></script>
   <script defer src="src/views/ui.js"></script>
+  <script defer src="src/views/market.js"></script>
+  <script defer src="src/views/minerals.js"></script>
+  <script defer src="src/views/orders.js"></script>
   <script defer src="src/views/craft.js"></script>
   <script defer src="src/views/economy.js"></script>
   <script defer src="src/views/equipment.js"></script>
+  <script defer src="src/views/processing.js"></script>
+  <script defer src="src/views/inventory.js"></script>
   <script defer src="src/views/settings.js"></script>
   <script defer src="src/main.js"></script>
 </head>
 <body>
   <a class="skip" href="#main">본문 바로가기</a>
+  <div id="viewport">
   <header id="topbar"></header>
   <div class="workspace">
     <section id="work-window" aria-labelledby="window-title">
       <header id="window-bar"></header>
-      <main id="main" tabindex="-1"></main>
+      <main id="main" tabindex="-1">
+        <section id="startup-guide" style="max-width:36rem;margin:3rem auto;padding:1.5rem;line-height:1.7;color:#293c2f;background:#fffbe8;border:1px solid #b59658">
+          <h1>마인밸리 공방</h1>
+          <p>계산기 파일을 불러오고 있어요. 이 화면이 계속 보이면 아래 방법을 확인하세요.</p>
+          <ol>
+            <li>GitHub에서 <b>Code → Download ZIP</b>을 선택한 뒤 ‘모두 압축 풀기’를 누르세요.</li>
+            <li><b>src</b>와 <b>assets</b> 폴더 옆의 <b>index.html</b>을 Chrome이나 Edge에서 여세요.</li>
+          </ol>
+          <p>한 파일 버전을 받았다면 <b>마인밸리 공방.html</b>을 브라우저에서 바로 열 수 있어요. 별도의 서버는 필요 없어요.</p>
+          <noscript>계산기에 자바스크립트가 필요해요. 브라우저 설정에서 자바스크립트를 켜 주세요.</noscript>
+        </section>
+      </main>
     </section>
     <section id="workshop-home" aria-labelledby="workshop-title" hidden></section>
+  </div>
   </div>
   <nav id="hotbar" aria-label="공방 단축바"></nav>
   <dialog id="modal" aria-labelledby="dlg-title"><div id="dialog-body"></div></dialog>
   <div id="toast" role="status" aria-live="polite"></div>
-  <noscript>계산기를 사용하려면 브라우저의 자바스크립트를 켜 주세요.</noscript>
 </body></html>

@@ -1461,6 +1461,8 @@ window.MV_SEED = {
     },
     {
       "id": "재료통",
+      "aliases": ["재료통 I"],
+      "materialBin": 512,
       "group": "기반 설비",
       "station": "기술대",
       "out": 1,
@@ -1472,11 +1474,72 @@ window.MV_SEED = {
         "강화 판재": 4
       },
       "source": "https://minevalley.kr/wiki/atlas-technical-facilities/",
-      "checked": "2026-11-25",
+      "checked": "2026-12-12",
       "certainty": "확인"
     },
     {
+      "id": "재료통 II",
+      "materialBin": 1024,
+      "group": "기반 설비",
+      "station": "기술대",
+      "out": 1,
+      "sec": 300,
+      "inputs": {
+        "밀폐 용기": 6,
+        "분류 필터": 4,
+        "센서": 2,
+        "정밀 금속판": 8,
+        "정밀 판재": 8
+      },
+      "source": "https://minevalley.kr/wiki/atlas-technical-facilities/",
+      "checked": "2026-12-12",
+      "certainty": "확인"
+    },
+    {
+      "id": "재료통 III",
+      "materialBin": 1536,
+      "group": "기반 설비",
+      "station": "기술대",
+      "out": 1,
+      "sec": 600,
+      "inputs": {
+        "밀폐 용기": 8,
+        "분류 필터": 6,
+        "센서": 4,
+        "조절기": 4,
+        "고밀도 금속판": 12,
+        "고밀도 판재": 12
+      },
+      "source": "https://minevalley.kr/wiki/atlas-technical-facilities/",
+      "checked": "2026-12-12",
+      "certainty": "확인",
+      "note": "기술자만 제작할 수 있습니다."
+    },
+    {
+      "id": "재료통 IV",
+      "materialBin": 2048,
+      "group": "기반 설비",
+      "station": "기술대",
+      "out": 1,
+      "sec": 1200,
+      "inputs": {
+        "밀폐 용기": 12,
+        "분류 필터": 8,
+        "센서": 8,
+        "조절기": 8,
+        "고밀도 부품": 16,
+        "고밀도 금속판": 24,
+        "고밀도 판재": 24
+      },
+      "source": "https://minevalley.kr/wiki/atlas-technical-facilities/",
+      "checked": "2026-12-12",
+      "certainty": "확인",
+      "note": "기술자만 제작할 수 있습니다."
+    },
+    {
       "id": "연료통",
+      "aliases": ["연료통 I"],
+      "fuelBin": 3600,
       "group": "기반 설비",
       "station": "기술대",
       "out": 1,
@@ -1489,8 +1552,70 @@ window.MV_SEED = {
         "강화 판재": 4
       },
       "source": "https://minevalley.kr/wiki/atlas-technical-facilities/",
-      "checked": "2026-11-25",
+      "checked": "2026-12-12",
       "certainty": "확인"
+    },
+    {
+      "id": "연료통 II",
+      "fuelBin": 7200,
+      "group": "기반 설비",
+      "station": "기술대",
+      "out": 1,
+      "sec": 300,
+      "inputs": {
+        "밀폐 용기": 4,
+        "압력 탱크": 4,
+        "펌프": 4,
+        "조절기": 2,
+        "정밀 금속판": 8,
+        "정밀 판재": 8
+      },
+      "source": "https://minevalley.kr/wiki/atlas-technical-facilities/",
+      "checked": "2026-12-12",
+      "certainty": "확인"
+    },
+    {
+      "id": "연료통 III",
+      "fuelBin": 10800,
+      "group": "기반 설비",
+      "station": "기술대",
+      "out": 1,
+      "sec": 600,
+      "inputs": {
+        "밀폐 용기": 6,
+        "압력 탱크": 6,
+        "펌프": 6,
+        "조절기": 4,
+        "열교환기": 4,
+        "고밀도 금속판": 12,
+        "고밀도 판재": 12
+      },
+      "source": "https://minevalley.kr/wiki/atlas-technical-facilities/",
+      "checked": "2026-12-12",
+      "certainty": "확인",
+      "note": "기술자만 제작할 수 있습니다."
+    },
+    {
+      "id": "연료통 IV",
+      "fuelBin": 14400,
+      "group": "기반 설비",
+      "station": "기술대",
+      "out": 1,
+      "sec": 1200,
+      "inputs": {
+        "밀폐 용기": 8,
+        "압력 탱크": 8,
+        "펌프": 8,
+        "조절기": 8,
+        "열교환기": 8,
+        "고밀도 부품": 16,
+        "고밀도 금속판": 24,
+        "고밀도 판재": 24
+      },
+      "source": "https://minevalley.kr/wiki/atlas-technical-facilities/",
+      "checked": "2026-12-12",
+      "certainty": "확인",
+      "note": "기술자만 제작할 수 있습니다."
     },
     {
       "id": "압축 석탄",

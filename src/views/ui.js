@@ -1,15 +1,18 @@
 (function(root) {
   "use strict";
   const E=root.MV,S=root.MVStore;
-  const pageNames={craft:"제작 계산",profit:"납품 비교",auto:"가공대 · 자동 제작대",inv:"재고 관리",data:"데이터 설정"};
-  const pageIcons={craft:"layers",profit:"chart",auto:"factory",inv:"box",data:"sliders"};
+  const pageNames={craft:"제작 계산",profit:"납품 비교",auto:"가공대 · 자동 제작대",inv:"재고 관리",data:"데이터 설정",analysis:"가공 수익",market:"유저 시세",minerals:"광물 판매 계산"};
+  const pageIcons={craft:"layers",profit:"chart",auto:"factory",inv:"box",data:"sliders",analysis:"trend",market:"coins",minerals:"coins"};
   const workshopHome="workshop";
   const tools=[
     {id:"craft",label:"제작",icon:"기계 부품"},
     {id:"profit",label:"납품",icon:"금 주괴"},
     {id:"auto",label:"가공대",icon:"가공대"},
     {id:"inv",label:"재고",icon:"상자 분류 장치 I"},
-    {id:"data",label:"설정",icon:"회로 기판"}
+    {id:"data",label:"설정",icon:"회로 기판"},
+    {id:"analysis",label:"가공 수익",icon:"커피"},
+    {id:"market",label:"시세",icon:"에메랄드"},
+    {id:"minerals",label:"광물",icon:"다이아몬드"}
   ];
   function pageFromLocation(){
     const id=location.hash.slice(1);
@@ -62,6 +65,12 @@
     if(h&&short) return h+"시간"+(m?" "+m+"분":"");
     return [h?h+"시간":"",m?m+"분":"",seconds||(!h&&!m)?seconds+"초":""].filter(Boolean).join(" ");
   }
+  function tankCapacity(item) {
+    if (item.materialBin) return E.sets(item.materialBin);
+    if (item.fuelBin) return time(item.fuelBin)+"("+number(item.fuelBin)+"초)";
+    return "";
+  }
+  const tankName=id=>id==="재료통"||id==="연료통" ? id+" I" : id;
   const tag=(label,cls="")=>`<span class="tag ${esc(cls)}">${esc(label)}</span>`;
   const opt=(value,label,current)=>`<option value="${esc(value)}"${String(current)===String(value)?" selected":""}>${esc(label)}</option>`;
   const select=(name,options,current,extra="")=>`<select name="${esc(name)}" ${extra}>${options.map(o=>Array.isArray(o)?opt(o[0],o[1],current):opt(o,o,current)).join("")}</select>`;
@@ -104,13 +113,49 @@
     if(!d.open)d.showModal();
     const scroll=d.querySelector(".dialog-content"); if(scroll)scroll.scrollTop=0;
   }
-  function close(){const d=document.getElementById("modal");if(d.open)d.close();}
+  function close(){
+    const d=document.getElementById("modal");
+    if(!d.open)return;
+    d.close();
+    document.getElementById("dialog-body").replaceChildren();
+  }
   function error(err) {
     const message=err.message||String(err), d=document.getElementById("modal"), line=document.getElementById("dlg-error");
     if(d.open&&line){line.textContent=message;line.hidden=false;}else toast(message,true);
   }
+  let resumePage="craft";
+  const positions=new Map();
+  function workshopMenu(s){
+    const active=s.orders.filter(o=>o.active&&!o.demo);
+    const desc={
+      craft:active.length?"선택한 주문 "+number(active.length)+"건":"재료와 제작 시간",profit:"주문별 이득 순위",
+      auto:"재료 투입과 보충",inv:Object.keys(s.inv).length?"보유 "+number(Object.values(s.inv).filter(q=>q>0).length)+"종":"보유 수량 등록",
+      data:"가격·레시피·백업",analysis:"등급별 이득 비교",market:"거래 평균과 단가",minerals:"판매액과 소요 시간"
+    };
+    const resume=pageNames[resumePage],latest=active[0];
+    const note=latest?latest.item+" × "+number(latest.qty)+"개"+(active.length>1?" 외 "+(active.length-1)+"건":""):"주문별 재료와 이득을 계산해요.";
+    return `<div class="workshop-sign">
+      <div class="menu-plaque">${itemPic("가공대")}<div><h1 id="workshop-title">마인밸리 공방</h1><p>${esc(note)}</p></div>
+        ${btn("사용 방법","guide","","btn world-btn","book")}</div>
+      <div class="workshop-slots">${tools.map(({id,icon},i)=>`<button type="button" class="workshop-slot" data-a="windowNav" data-id="${id}" aria-label="${esc(pageNames[id])} 열기">
+        <kbd aria-hidden="true">${i+1}</kbd>${itemPic(icon)}
+        <b>${esc(id==="auto"?"가공대":pageNames[id])}</b><span>${esc(desc[id])}</span></button>`).join("")}</div>
+      <div class="menu-foot"><span><kbd>1–8</kbd> 창 열기 <kbd>Esc</kbd> 메뉴 <kbd>?</kbd> 도움말</span>
+      ${btn(resume+" 이어 보기","windowNav",resumePage,"btn primary resume-work","arrow")}</div>
+    </div>`;
+  }
+  actions.guide=()=>dialog("공방 사용 방법",`<div class="guide-list">
+    <section>${itemPic("기계 부품")}<div><h3>주문을 한 줄씩 붙여넣으세요</h3>
+      <p><code>스프링쿨러 3 15개 3000만</code>은 15개를 총 3,000만 C에 납품해요. 낱개 가격은 ‘개당’을 붙이고, 수량을 생략하면 1개예요. 첫 주문을 추가하면 예시가 사라져요.</p>${btn("제작 계산 열기","windowNav","craft","btn tiny")}</div></section>
+    <section>${itemPic("전기선")}<div><h3>가진 재료를 반영하세요</h3>
+      <p>재고에 적은 수량은 주문 순서대로 한 번씩 사용해요. 제작 목록에서 숫자를 누르면 그 단계만 고칠 수 있어요. 같은 재료를 여러 곳에 쓰면 ‘합계’에서 사용처를 볼 수 있어요.</p>${btn("재고 관리 열기","windowNav","inv","btn tiny")}</div></section>
+    <section>${itemPic("금 주괴")}<div><h3>이득을 비교하세요</h3>
+      <p>납품 비교에서 제안별로 같은 재고를 적용하거나 모든 주문을 함께 계산해요. 가공 수익에서는 재료 등급과 숙련도를 바꿔 결과를 비교하세요. 시세는 화면에 적힌 날짜의 거래 기록이에요.</p>${btn("납품 비교 열기","windowNav","profit","btn tiny")}</div></section>
+    <section>${itemPic("상자 분류 장치 I")}<div><h3>다른 기기로 옮길 때</h3>
+      <p>저장한 데이터는 이 브라우저에 있어요. 파일 위치나 브라우저를 바꾸기 전에 JSON 백업을 받고 다음 계산기에서 ‘설정 → 설비·백업’으로 복원하세요.</p>${btn("JSON 백업 받기","backup","","btn tiny","download")}</div></section>
+    </div>`);
   function renderHotbar(){
-    document.getElementById("hotbar").innerHTML=tools.map(({id,label,icon},index)=>`<a class="hot-slot" href="#${id}" data-a="windowNav" data-id="${id}" aria-controls="work-window" ${v.page===id?'aria-current="page"':""} aria-keyshortcuts="${index+1}" title="${pageNames[id]} (${index+1})"><kbd aria-hidden="true">${index+1}</kbd>${itemPic(icon)}<span>${label}</span></a>`).join("");
+    document.getElementById("hotbar").innerHTML=tools.map(({id,label,icon},index)=>`<a class="hot-slot" href="#${id}" data-a="windowNav" data-id="${id}" aria-label="${label}" aria-controls="work-window" ${v.page===id?'aria-current="page"':""} aria-keyshortcuts="${index+1}" title="${pageNames[id]} (${index+1})"><kbd aria-hidden="true">${index+1}</kbd>${itemPic(icon)}<span>${label}</span></a>`).join("");
   }
   function keepCheckboxFocus(main){
     const focused=document.activeElement;
@@ -121,35 +166,51 @@
       (replacement||main).focus({preventScroll:true});
     };
   }
+  function storageNotice(){
+    if(!S.issue&&!S.temporary)return "";
+    return `<div class="warn save-warning" role="status"><span>${S.temporary?"임시 계산 중이에요. 창을 닫거나 새로고침하기 전에 JSON으로 백업해 주세요.":esc(S.issue)}</span>
+      <div>${S.issue?btn("원본 저장","downloadOriginal","","btn tiny","download"):""}
+      ${S.issue&&!S.temporary?btn("임시 계산","tryTemporary","","btn tiny"):btn("JSON 백업","backup","","btn tiny","download")}
+      ${btn("JSON 복원","restoreOpen","","btn tiny","upload")}</div></div>`;
+  }
+  actions.tryTemporary=()=>{S.temporaryMode();render();};
   function render() {
     const s=S.data, open=v.page!==workshopHome, title=pageNames[v.page]||"마인밸리 공방";
     const main=document.getElementById("main"), restoreFocus=keepCheckboxFocus(main);
+    const viewport=document.getElementById("viewport"),changed=renderedPage!==v.page;
+    if(changed&&renderedPage&&renderedPage!==workshopHome)positions.set(renderedPage,viewport.scrollTop);
     document.title=open?title+" · 마인밸리 공방":title;
-    document.getElementById("topbar").innerHTML=`<a class="world-brand" href="#workshop" data-a="windowNav" data-id="workshop"><span class="world-mark">${ic("cube")}</span><span>마인밸리 공방</span></a><div class="top-actions"><span class="save-indicator"><i></i>${s.rev?"브라우저에 저장됨":"브라우저 저장"}</span><a class="icon-btn world-btn" href="https://minevalley.kr/wiki/" target="_blank" rel="noopener noreferrer" aria-label="마인밸리 공식 위키" title="마인밸리 공식 위키">${ic("book")}</a>${iconBtn("즐겨찾기","favorites","","star","world-btn")}${btn("최근 계산","history","","btn top-history world-btn","history")}</div>`;
+    document.getElementById("topbar").innerHTML=`<a class="world-brand" href="#workshop" data-a="windowNav" data-id="workshop"><span class="world-mark">${ic("cube")}</span><span>마인밸리 공방</span></a><div class="top-actions"><button type="button" class="save-indicator world-btn" data-a="backup" aria-label="현재 데이터 JSON 백업" title="현재 데이터 JSON 백업"><i></i>${S.temporary?"임시 계산":S.issue?"저장 중지":s.rev?"브라우저에 저장됨":"브라우저 저장"} ${ic("download")}</button><a class="icon-btn world-btn" href="https://minevalley.kr/wiki/" target="_blank" rel="noopener noreferrer" aria-label="마인밸리 공식 위키" title="마인밸리 공식 위키">${ic("book")}</a>${iconBtn("즐겨찾기","favorites","","star","world-btn")}<button type="button" class="btn top-history world-btn" data-a="history" aria-label="최근 계산" title="최근 계산">${ic("history")}<span>최근 계산</span></button></div>`;
     document.getElementById("work-window").hidden=!open;
     document.getElementById("workshop-home").hidden=open;
     if(open){
+      if(renderedPage===workshopHome)document.getElementById("workshop-home").replaceChildren();
+      resumePage=v.page;
       document.getElementById("window-bar").innerHTML=`<div id="window-title">${ic(pageIcons[v.page])}${esc(title)}</div><button type="button" class="icon-btn window-close" data-a="closeWindow" aria-label="${esc(title)} 창 닫기" title="창 닫기 (Esc)">${ic("close")}</button>`;
-      main.innerHTML=(S.issue?`<div class="warn">${esc(S.issue)} ${btn("복원","restoreOpen")}</div>`:"")+views[v.page]();
+      main.innerHTML=storageNotice()+views[v.page]();
       main.querySelectorAll("input[data-partial]").forEach(el=>{el.indeterminate=true;});
       restoreFocus();
     }else{
       main.replaceChildren();
-      if(renderedPage!==v.page)document.getElementById("workshop-home").innerHTML=`<div class="workshop-sign">${itemPic("가공대")}<h1 id="workshop-title">마인밸리 공방</h1>${btn("제작 창 열기","nav","craft","btn primary","hammer")}</div>`;
+      document.getElementById("workshop-home").innerHTML=workshopMenu(s);
     }
     renderHotbar();
-    if(renderedPage!==v.page){window.scrollTo(0,0);renderedPage=v.page;}
+    if(open)W.afterRender[v.page]?.();
+    if(changed){viewport.scrollTop=positions.get(v.page)||0;renderedPage=v.page;}
   }
-  function navigate(id) {
+  function navigate(id,restorePosition=false) {
     if(id!==workshopHome&&!Object.hasOwn(pageNames,id))return;
+    if(v.page!==id){clearTimeout(toastTimer);document.getElementById("toast").className="";}
+    if(!restorePosition)positions.delete(id);
     v.page=id;
     if(location.hash!=="#"+id)location.hash=id;
     render();
   }
   function openWindow(id) {
     close();
-    if(v.page!==id)navigate(id);
-    const target=id===workshopHome?document.querySelector("#workshop-home button"):document.getElementById("main");
+    if(v.page!==id)navigate(id,true);
+    else document.getElementById("viewport").scrollTop=0;
+    const target=id===workshopHome?document.querySelector("#workshop-home .resume-work"):document.getElementById("main");
     target.focus({preventScroll:true});
   }
   function closeWindow() {
@@ -165,6 +226,16 @@
     document.querySelectorAll(selector).forEach(el=>{el.hidden=!E.normalizeName(el.dataset[extract]||"").includes(query);if(!el.hidden)count++;});
     document.querySelectorAll("[data-empty-for]").forEach(el=>{if(el.dataset.emptyFor===selector)el.hidden=count>0;});
     document.querySelectorAll("[data-count-for]").forEach(el=>{if(el.dataset.countFor===selector)el.textContent=count+"종";});
+  }
+  async function copyList(title,text){
+    try{
+      await navigator.clipboard.writeText(text);
+      toast(title+"을 복사했어요.");
+    }catch{
+      dialog(title+" 복사",`<label class="field"><span>아래 내용을 선택해 복사하세요.</span><textarea id="copy-content" rows="9" readonly>${esc(text)}</textarea></label>`);
+      document.getElementById("copy-content").select();
+      try{if(document.execCommand("copy")){close();toast(title+"을 복사했어요.");}}catch{/* 선택한 내용을 수동으로 복사할 수 있어요. */}
+    }
   }
   function dismissDialog(){
     if(!document.querySelector("#modal .inventory-picker")||!actions.cancelPicker?.())close();
@@ -198,11 +269,21 @@
       closeWindow();
       return;
     }
-    if(e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||e.target.closest("input,textarea,select,[contenteditable]"))return;
-    const tool=/^[1-5]$/.test(e.key)?tools[Number(e.key)-1]:null;
+    if(e.altKey||e.ctrlKey||e.metaKey||e.target.closest("input,textarea,select,[contenteditable]"))return;
+    if(e.key==="?"){e.preventDefault();actions.guide();return;}
+    if(e.shiftKey)return;
+    const slot=e.target.closest(".workshop-slot");
+    if(slot&&["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key)){
+      e.preventDefault();
+      const slots=[...slot.parentElement.children],cols=getComputedStyle(slot.parentElement).gridTemplateColumns.split(" ").length;
+      const step={ArrowLeft:-1,ArrowRight:1,ArrowUp:-cols,ArrowDown:cols}[e.key];
+      slots[(slots.indexOf(slot)+step+slots.length)%slots.length].focus();
+      return;
+    }
+    const tool=/^[1-9]$/.test(e.key)?tools[Number(e.key)-1]:null;
     if(tool){e.preventDefault();openWindow(tool.id);}
   });
-  window.addEventListener("storage",e=>{if(e.key===S.storageKey)run(()=>{if(S.sync()){close();render();toast("다른 창의 변경을 반영했어요.");}});});
-  root.W={E,S,v,pageNames,pageFromLocation,ic,esc,btn,iconBtn,itemPic,number,money,rate,time,tag,opt,select,lab,input,fieldNum,optionsList,metric,panelHead,empty,lead,source,row,submit,actions,forms,changes,views,calc,toast,dialog,close,error,render,navigate,change,asInt,maybeNum,searchFilter};
+  window.addEventListener("storage",e=>{if(e.key===S.storageKey)run(()=>{if(S.sync()){close();W.resetStockDrafts?.();render();toast("다른 창의 변경을 반영했어요.");}});});
+  root.W={E,S,v,afterRender:{},copyList,pageNames,pageFromLocation,ic,esc,btn,iconBtn,itemPic,number,money,rate,time,tankCapacity,tankName,tag,opt,select,lab,input,fieldNum,optionsList,metric,panelHead,empty,lead,source,row,submit,actions,forms,changes,views,calc,toast,dialog,close,error,render,navigate,change,asInt,maybeNum,searchFilter};
 })(window);
 

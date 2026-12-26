@@ -5,9 +5,17 @@
   const TYPES = ["일반 기술대","증기 기술대","전기 기술대","마도공학 기술대"];
   const SLOTS = [1,2,3,3];
   const FUEL = {"석탄":80,"목탄":80,"석탄 블록":720,"원목":20,"판자":10};
+  // https://minevalley.kr/wiki/world-processing/ · 숙련과 품질
+  const MASTERY_TIME=[100,98.89,97.78,96.67,95.56,94.44,93.33,92.22,91.11,90];
+  function processSeconds(recipe,process,runs=1,level=process.levels?.[recipe.id]??1){
+    if(!runs)return 0;
+    if(!E.finite(recipe.sec))return null;
+    const seconds=recipe.sec*MASTERY_TIME[level-1]/process.speed;
+    return seconds*runs+(runs-1)*(process.automatic?process.gap:0);
+  }
   function defaultFleet() {
     return {
-      process:{lines:1, tier:3, capacity:2304, gap:0.1, speed:100, automatic:true},
+      process:{levels:{}, lines:1, tier:3, capacity:2304, gap:0.1, speed:100, automatic:true},
       tech:[{key:"main",name:"내 기존 라인",type:TYPES[0],count:1,slots:1,speed:100,targets:[],rail:true,fuel:1800,fuelNow:0,fuelBin:3600,materialBin:512,receiver:512,transferItems:32,transferFuel:300}],
       fuelItem:"석탄",fuelFactor:100
     };
@@ -71,7 +79,7 @@
       const options=eligible.map(d => {
         // A machine can work on several distinct targets, with one slot per target.
         const at=Math.min(...d.free);
-        return {d,slot:d.free.indexOf(at),start:Math.max(ready,at),duration:item.sec*100/d.speed,gap:d.gap};
+        return {d,slot:d.free.indexOf(at),start:Math.max(ready,at),duration:item.station==="가공대"?processSeconds(item,process):item.sec*100/d.speed,gap:d.gap};
       });
       const shares=distribute(runs,options);
       let end=0;
@@ -112,5 +120,42 @@
     const made=E.sum(rows.map(r=>r.made));
     return {rows, max:capRuns*lines*out,loadedMax:E.sum(rows.map(r=>r.limit))*out,made,surplus:Math.max(0,made-goal),short:Math.max(0,goal-made),desired,capRuns};
   }
-  Object.assign(E,{TIERS,CAPS,GAPS,TYPES,SLOTS,FUEL,defaultFleet,schedule,autoLoad});
+  // The first fill may be user-supplied. Subsequent fills follow the recipe, with
+  // unused materials collected and redistributed between lines at each refill.
+  function processingPlan(recipe,process,goal,override=null) {
+    const {inputs,out}=recipe,{lines,automatic}=process;
+    const unit=E.sum(Object.values(inputs)),runs=Math.ceil(goal/out);
+    if(![goal,unit,out,lines].every(E.positiveInt)||lines>128||
+       !Number.isSafeInteger(runs*unit)||!Number.isSafeInteger(runs*out))
+      throw Error("가공 목표 수량과 재료 비율을 확인해 주세요.");
+    const capacity=automatic?process.capacity:Math.ceil(runs/lines)*unit;
+    const first=autoLoad(inputs,out,goal,capacity,lines,automatic?override:null);
+    const completed=E.sum(first.rows.map(l=>l.runs));
+    const remaining=runs-completed, perFill=first.capRuns*lines;
+    const blocked=perFill===0;
+    const fullRefills=blocked?0:Math.floor(remaining/perFill);
+    const tailRuns=blocked?0:remaining%perFill;
+    const refills=blocked?null:fullRefills+Number(tailRuns>0);
+    const peak=Math.max(...first.rows.map(l=>l.runs));
+    const duration=blocked?null:processSeconds(recipe,process,peak+Math.ceil(remaining/lines));
+    const materials=Object.entries(inputs).map(([id,n])=>{
+      const loaded=E.sum(first.rows.map(r=>r.load[id]));
+      const need=runs*n;
+      return {id,n,need,loaded,unused:loaded-completed*n,add:Math.max(0,need-loaded),left:Math.max(0,loaded-need)};
+    });
+    return {first,goal,runs,unit,capacity,blocked,refills,fullRefills,tailRuns,materials,
+      made:runs*out,surplus:runs*out-goal,duration,seconds:processSeconds(recipe,process,peak),
+      water:E.finite(recipe.water)?recipe.water*runs:null};
+  }
+  // Combining consecutive identical lines keeps a 40-line job readable.
+  function groupLoads(rows) {
+    const result=[];
+    rows.forEach((line,i)=>{
+      const prev=result.at(-1);
+      if(prev&&prev.line.runs===line.runs&&Object.keys(line.load).every(k=>prev.line.load[k]===line.load[k]))prev.to=i+1;
+      else result.push({from:i+1,to:i+1,line});
+    });
+    return result;
+  }
+  Object.assign(E,{processingPlan,groupLoads,MASTERY_TIME,processSeconds,TIERS,CAPS,GAPS,TYPES,SLOTS,FUEL,defaultFleet,schedule,autoLoad});
 })(typeof window!=="undefined" ? window.MV : require("./engine.js"));

@@ -13,10 +13,12 @@
   const states=["확인","추정","미확인"];
   const priceFields=["buy","sell","sellHigh","sellTop","market"];
   const catalogAdditions=[...root.MV_PROCESSING_ITEMS,...root.MV_SHOP_ITEMS];
+  const tanks=root.MV_SEED.items.filter(item=>item.materialBin||item.fuelBin);
   const demo=()=>({key:"sample",item:"스프링클러 III",qty:3,amount:6000000,basis:"total",active:true,demo:true});
   function initial() {
     return {version:1,rev:0,items:structuredClone([...root.MV_SEED.items,...catalogAdditions]),prices:structuredClone(root.MV_PRICES),priceCatalogRevision:root.MV_PRICE_CATALOG_REVISION,
       orders:[demo()],inv:{},ready:{},favorites:[],icons:{},history:[],fleet:E.defaultFleet(),
+      processing:E.processingDefaults(),
       auto:{item:"정밀 판재",qty:200,inputs:null,out:null,loads:null},techTasks:null,alt:{item:"모터",qty:0},
       quests:[["모터",50,2539700,false],["압력 탱크",30,3100000,true],["구리 관",1000,817700,false]].map(([item,qty,amount,approx],i)=>({key:"quest"+i,item,qty,amount,approx,date:"",note:"사용자 제공 의뢰 사례"}))};
   }
@@ -97,6 +99,7 @@
       if(!safeKey(g.key)||typeof g.name!=="string"||!g.name.trim()||!E.TYPES.includes(g.type)||!nat(g.count)||g.count>128||!E.positiveInt(g.slots)||g.slots>64||!E.finite(g.speed)||g.speed<=0||typeof g.rail!=="boolean"||!Array.isArray(g.targets)||g.targets.some(id=>!known(id))||["receiver","fuel","fuelBin","materialBin","transferItems","transferFuel"].some(k=>g[k]!=null&&!E.positiveInt(g[k]))) fail("기술대의 대수·슬롯·속도·저장량을 확인해 주세요.");
       if(g.fuelNow!=null&&(!nonneg(g.fuelNow)||(g.fuel!=null&&g.fuelNow>g.fuel))) fail("현재 연료와 기술대 연료 용량을 확인해 주세요.");
     }
+    checkProcessing(s,map);
     const a=s.auto;
     if(!a||!known(a.item)||map.get(a.item).station!=="가공대"||!E.positiveInt(a.qty)||!(a.out==null||E.positiveInt(a.out))) fail("가공대에서 제작 가능한 품목과 목표 수량을 확인해 주세요.");
     if(a.inputs!=null) { quantities(a.inputs); if(!Object.keys(a.inputs).length||Object.values(a.inputs).some(n=>n<1)) fail("레시피 비율은 1 이상이어야 합니다."); }
@@ -109,6 +112,34 @@
     if(!s.alt||!known(s.alt.item)||!nat(s.alt.qty)) fail("대체 판매 수량을 확인해 주세요.");
     return s;
   }
+  function checkProcessing(s,map) {
+    const machine=s.fleet.process;
+    if(machine.levels==null)machine.levels={};
+    const valid=id=>map.get(id)?.station==="가공대";
+    for(const [id,level] of entries(machine.levels,"가공 숙련")){
+      if(!valid(id)||!E.positiveInt(level)||level>10)fail("가공 숙련 단계는 1~10 사이여야 합니다.");
+    }
+    if(s.processing==null){
+      s.processing=E.processingDefaults();
+      if(!valid(s.processing.item))s.processing.item=s.auto?.item;
+    }
+    const a=s.processing;
+    if(!plain(a)||!valid(a.item)||!E.positiveInt(a.qty)||a.qty>1000000000||!["normal","success","other"].includes(a.mode)||
+       !["held","buy"].includes(a.basis)||![0,1,2].includes(a.grade)||typeof a.estimates!=="boolean")fail("가공 수익의 품목·수량·조건을 확인해 주세요.");
+    for(const [id,cost] of entries(a.extra,"가공 추가 비용")){
+      if(!valid(id)||!nonneg(cost))fail("가공 비용은 0 이상의 숫자로 입력해 주세요.");
+    }
+    for(const [name,prices] of entries(a.costs,"재료 단가")){
+      if(!map.has(name)||!Array.isArray(prices)||prices.length!==3||prices.some(p=>p!==null&&!nonneg(p)))fail("가공 재료 단가를 확인해 주세요.");
+    }
+    for(const [id,mix] of entries(a.mixes,"재료 품질")){
+      if(!valid(id))fail("재료 품질을 적용할 가공품을 확인해 주세요.");
+      for(const [name,counts] of entries(mix,"등급별 수량")){
+        if(!Array.isArray(counts)||counts.length!==3||!counts.every(nat)||E.sum(counts)!==map.get(id).inputs[name])
+          fail("등급별 수량의 합이 한 번 가공에 필요한 수량과 달라요 · "+name);
+      }
+    }
+  }
   function key() { return root.crypto?.randomUUID?.() || "v"+Date.now().toString(36)+Math.random().toString(36).slice(2); }
   function remember(s) {
     if(!s.orders.length) return;
@@ -118,11 +149,35 @@
     s.history.unshift({key:key(),at:new Date().toISOString(),orders:structuredClone(s.orders)});
     s.history=s.history.slice(0,20);
   }
+  function mergeTankGrades(items) {
+    // Keep the original tier-I IDs so saved orders, stock and ingredient paths stay valid.
+    const result=items.slice();
+    const byName=new Map(items.map(item=>[E.normalizeName(item?.id),item]));
+    let insertAt=result.length;
+    for(const tank of tanks) {
+      const saved=byName.get(E.normalizeName(tank.id));
+      if(!saved) {
+        result.splice(insertAt++,0,structuredClone(tank));
+        continue;
+      }
+      const index=result.indexOf(saved);
+      insertAt=index+1;
+      const merged={...saved};
+      if(tank.materialBin)merged.materialBin=tank.materialBin;
+      if(tank.fuelBin)merged.fuelBin=tank.fuelBin;
+      if(tank.aliases && (saved.aliases===undefined||Array.isArray(saved.aliases))) {
+        merged.aliases=[...new Set([...(saved.aliases||[]),...tank.aliases])];
+      }
+      result[index]=merged;
+    }
+    return result;
+  }
   function readSaved(value) {
     if(Array.isArray(value?.items)){
-      const existing=new Set(value.items.map(item=>item?.id));
+      const items=mergeTankGrades(value.items);
+      const existing=new Set(items.map(item=>item?.id));
       const additions=catalogAdditions.filter(item=>!existing.has(item.id));
-      if(additions.length)value={...value,items:value.items.concat(structuredClone(additions))};
+      value={...value,items:items.concat(structuredClone(additions))};
     }
     if(plain(value?.prices)&&value.priceCatalogRevision!==root.MV_PRICE_CATALOG_REVISION){
       const prices={...value.prices};
@@ -141,20 +196,30 @@
     }
     return check(value);
   }
-  let current, savedText, issue="";
-  try { savedText=localStorage.getItem(storageKey); current=savedText ? readSaved(JSON.parse(savedText)) : initial(); }
-  catch(err) { issue="저장한 데이터를 여는 중 문제가 생겼습니다. JSON 백업을 복원해 주세요. "+err.message; current=initial(); }
+  let current,savedText=null,issue="",temporary=false;
+  function previewBackup(value){return readSaved(structuredClone(value));}
+  try { savedText=localStorage.getItem(storageKey); }
+  catch { temporary=true; }
+  try { current=savedText===null?initial():readSaved(JSON.parse(savedText)); }
+  catch { issue="기존 저장 데이터를 읽지 못했어요. 원본은 보존 중이에요. 백업을 복원하면 다시 저장할 수 있어요."; current=initial(); }
+  function temporaryMode(){
+    if(issue)temporary=true;
+  }
   function save(next,replace=false) {
-    if(issue&&!replace) fail(issue);
+    if(issue&&!replace&&!temporary) fail(issue);
     check(next);
-    if(!replace && localStorage.getItem(storageKey)!==savedText) fail("다른 창에서 데이터가 갱신되었습니다. 새로고침 후 다시 입력해 주세요.");
-    next.rev=(current.rev||0)+1;
+    next.rev=Number.isSafeInteger(current.rev)?current.rev+1:1;
+    if(temporary&&(!replace||!issue)){current=next;return;}
+    let latest;
+    try { latest=localStorage.getItem(storageKey); }
+    catch { fail("브라우저가 저장을 차단했습니다. 기존 데이터를 JSON으로 백업해 주세요."); }
+    if(latest!==savedText) fail("다른 창에서 데이터가 갱신되었습니다. 새로고침 후 다시 입력해 주세요.");
     const data=JSON.stringify(next);
     try { localStorage.setItem(storageKey,data); } catch { fail("브라우저 저장 공간을 확인해 주세요. 현재 변경을 저장할 수 없습니다."); }
-    savedText=data; current=next; issue="";
+    savedText=data; current=next; issue="";temporary=false;
   }
   function update(fn) { const next=structuredClone(current); fn(next); save(next); }
-  function restore(value) { save(readSaved(value),true); }
-  function sync() { const text=localStorage.getItem(storageKey); if(text===savedText)return false; const next=text?readSaved(JSON.parse(text)):initial(); savedText=text; current=next; issue=""; return true; }
-  root.MVStore={get data(){return current;},get issue(){return issue;},storageKey,groups,processingGroups,stations,states,demo,initial,key,check,remember,update,restore,sync};
+  function restore(value) { save(previewBackup(value),true); }
+  function sync() { if(temporary)return false;const text=localStorage.getItem(storageKey); if(text===savedText)return false; const next=text!==null?readSaved(JSON.parse(text)):initial(); savedText=text; current=next; issue=""; return true; }
+  root.MVStore={get data(){return current;},get issue(){return issue;},get temporary(){return temporary;},get original(){return issue?savedText:null;},temporaryMode,previewBackup,storageKey,groups,processingGroups,stations,states,tanks,demo,initial,key,check,remember,update,restore,sync};
 })(window);

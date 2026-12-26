@@ -9,11 +9,12 @@
   const dict = () => Object.create(null);
   function add(obj, key, value) { obj[key] = (obj[key] || 0) + value; }
   function catalog(items) { return new Map(items.map(item => [item.id, item])); }
-  function sets(qty) {
+  function sets(qty, includeTotal = true) {
     const n = Math.round(qty);
     if (n < 64) return n.toLocaleString("ko-KR") + "개";
     const rest = n % 64;
-    return Math.floor(n / 64).toLocaleString("ko-KR") + "세트" + (rest ? " + " + rest + "개" : "") + "(" + n.toLocaleString("ko-KR") + "개)";
+    const stacks = Math.floor(n / 64).toLocaleString("ko-KR") + "세트" + (rest ? " + " + rest + "개" : "");
+    return includeTotal ? stacks + "(" + n.toLocaleString("ko-KR") + "개)" : stacks;
   }
   function normalizeName(text) {
     let name = String(text).normalize("NFKC").trim().toLowerCase()
@@ -43,7 +44,7 @@
     const tier = input.match(/(?:iv|iii|ii|i)$/)?.[0] || "";
     const near = items.filter(item => {
       const name = normalizeName(item.id);
-      return (name.match(/(?:iv|iii|ii|i)$/)?.[0] || "") === tier && distance(name, input) === 1;
+      return (name.match(/(?:iv|iii|ii|i)$/)?.[0] || "") === tier && Math.abs(name.length-input.length)<=1 && distance(name, input) === 1;
     });
     return near.length === 1 ? near[0] : null;
   }
@@ -54,13 +55,18 @@
     throw Error("‘" + text.trim() + "’의 품목 이름과 등급을 확인해 주세요.");
   }
   function parseMoney(input) {
-    const text = String(input).trim().replace(/(?:크레딧|[cC원])$/i, "").replace(/[\s,]/g, "");
-    if (text === "") return null;
+    const raw = String(input).normalize("NFKC").trim();
+    if (!raw) return null;
     const invalid=()=>{throw Error("금액은 600만 또는 6,000,000C처럼 입력해 주세요.");};
+    // 두 가격이 한 숫자로 붙거나 잘못된 천 단위 구분이 사라지지 않게 한다.
+    if (/\d\s+\d/.test(raw) || /,/.test(raw.replace(/\b\d{1,3}(?:,\d{3})+(?![\d,])/g,""))) invalid();
+    const text=raw.replace(/(?:크레딧|[cC원])$/i,"").replace(/[\s,]/g,"");
     if (!/^[\d.십백천만억조]+$/.test(text)) invalid();
     const units={조:1e12,억:1e8,만:1e4,천:1000,백:100,십:10};
     const blocks=text.split(/([조억만])/);
-    let total=0,lastBlock=Infinity;
+    // 십진수에 금액 단위를 곱할 때 생기는 부동소수점 오차를 피한다.
+    const scale=10n**12n;
+    let total=0n,lastBlock=Infinity;
     for(let i=0;i<blocks.length;i+=2){
       const block=blocks[i],unit=units[blocks[i+1]]||1;
       if(unit>=lastBlock)invalid();
@@ -68,17 +74,19 @@
       if(!block&&!blocks[i+1])continue;
       const parts=block.match(/(?:\d+(?:\.\d+)?)?[천백십]|\d+(?:\.\d+)?/g)||[];
       if(parts.join("")!==block)invalid();
-      let subtotal=block?0:1,lastSmall=Infinity;
+      let subtotal=block?0n:scale,lastSmall=Infinity;
       for(const part of parts){
         const small=units[part.slice(-1)]||1;
         if(small>=lastSmall)invalid();
         lastSmall=small;
-        subtotal+=small*(small===1?Number(part):Number(part.slice(0,-1)||1));
+        const [whole,fraction=""]=(small===1?part:part.slice(0,-1)||"1").split(".");
+        if (fraction.length>12||whole.length>16) invalid();
+        subtotal+=BigInt(small)*(BigInt(whole)*scale+BigInt(fraction.padEnd(12,"0")));
       }
-      total+=subtotal*unit;
+      total+=subtotal*BigInt(unit);
     }
-    if (!Number.isSafeInteger(total) || total < 0) throw Error("금액은 0 이상의 정수 C로 입력해 주세요.");
-    return total;
+    if (total%scale!==0n||total/scale>BigInt(Number.MAX_SAFE_INTEGER)) throw Error("금액은 0 이상의 정수 C로 입력해 주세요.");
+    return Number(total/scale);
   }
   function orderWithoutCounter(text, items) {
     // A standalone digit may finish an item name (광물창고 4) or specify a count (모터 50).
@@ -92,29 +100,76 @@
         const item = lookup(name, items);
         if (!item) continue;
         const counted = tail.match(/^(\d[\d,]*)\s+(?=\d|낱개당|개당|단가|총|합계|전체|일괄)(.+)$/);
-        if (counted) return {id:item.id, qty:Number(counted[1].replaceAll(",", "")), rest:counted[2]};
+        if (counted) return {id:item.id, qty:parseQuantity(counted[1]), rest:counted[2]};
         return {id:item.id, qty:1, rest:tail};
       }
     }
     throw Error("품목 이름과 등급을 확인해 주세요.");
   }
   function parseLine(line, items) {
-    const text = String(line).normalize("NFKC").trim();
+    const text = String(line).normalize("NFKC").trim()
+      .replace(/(\d)\s*(?:셋트|셋|세트)/g,"$1세트")
+      .replace(/(세트|개)\s*에\s*(?=\d|단가|개당|총|합계|일괄)/g,"$1 ")
+      .replace(/(\d)\s*세트\s+(\d[\d,]*\s*개(?!당))/g,"$1세트 + $2");
+    if (text.length>512) throw Error("한 줄에 주문 한 건씩 짧게 입력해 주세요.");
     if (/(?:^|[\s,|:/=@×])[-−]\s*\d/.test(text)) throw Error("수량과 금액은 음수를 입력할 수 없어요.");
     if (/[-−]\s*\d[\d,]*\s*(개|세트)|\d\.\d+\s*(개|세트)/.test(text)) throw Error("주문 수량은 1 이상의 정수로 입력해 주세요.");
-    const match = text.match(/^(.+?)\s*[,|:/]?\s*(\d[\d,]*)\s*(세트|개(?!당))(?:\s*\+\s*(\d[\d,]*)\s*개)?\s*(.*)$/);
+    const match = text.match(/^(.+?)\s*[,|:/×xX*]?\s*(\d[\d.,십백천만억조]*\s*(?:세트(?:\s*\+\s*[\d,]+\s*개)?|개(?!당))(?:\s*\(\s*[\d,]+\s*개\s*\))?)\s*(.*)$/);
     const {id, qty, rest:priceText} = match ? {
-      id:resolveName(match[1], items),
-      qty:Number(match[2].replaceAll(",", "")) * (match[3] === "세트" ? 64 : 1) + Number((match[4] || "").replaceAll(",", "")),
-      rest:match[5]
+      id:resolveName(match[1],items), qty:parseQuantity(match[2]), rest:match[3]
     } : orderWithoutCounter(text, items);
     if (!positiveInt(qty)) throw Error("주문 수량은 1개 이상이어야 합니다.");
     const rest = priceText.replace(/^[\s,|:/=@×x]+/, "").trim();
     const unit = /개당|단가|낱개당/.test(rest);
-    if (unit && /총액|합계|전체|총/.test(rest)) throw Error("개당과 총액 중 한 가지만 지정해 주세요.");
+    if (unit && /총액|합계|전체|일괄|총/.test(rest)) throw Error("개당과 총액 중 한 가지만 지정해 주세요.");
     const amount = parseMoney(rest.replace(/낱개당|개당|단가|총액|합계|전체|일괄|총|[:=@]/g, ""));
+    if (rest && amount===null) throw Error("금액 기준 뒤에 금액을 입력해 주세요.");
     if (unit && amount !== null && !Number.isSafeInteger(qty * amount)) throw Error("금액이 너무 큽니다.");
     return {item:id, qty, amount, basis:unit ? "unit" : "total", active:true};
+  }
+  function parseOrderLines(input,items) {
+    const rows=[];
+    String(input).split(/\r?\n/).forEach((text,i)=>{
+      if (!text.trim()) return;
+      try { rows.push({line:i+1,order:parseLine(text,items)}); }
+      catch(err){ rows.push({line:i+1,error:err.message}); }
+    });
+    return rows;
+  }
+  function parseQuantity(value) {
+    const raw=String(value).normalize("NFKC").trim();
+    // A copied set label includes a total in brackets. Check it without adding it twice.
+    const total=raw.match(/\(\s*([\d,]+)\s*개\s*\)$/);
+    const text=total?raw.slice(0,total.index).trim():raw;
+    const match=text.match(/^([\d.,십백천만억조]+)\s*(?:(?:세트|셋트|셋)(?:\s*\+?\s*([\d,]+)\s*개?)?|개)?$/);
+    if(!match)throw Error("수량은 200개 또는 3세트 + 8개처럼 입력해 주세요.");
+    let qty;
+    try{
+      qty=parseMoney(match[1])*(/세트|셋/.test(text)?64:1)+(match[2]?parseMoney(match[2]):0);
+    }catch{ throw Error("수량의 쉼표와 단위를 확인해 주세요."); }
+    if(!Number.isSafeInteger(qty)||qty<0)throw Error("수량은 0 이상의 정수로 입력해 주세요.");
+    if(total&&parseMoney(total[1])!==qty)throw Error("세트 수량과 괄호 안의 합계가 달라요.");
+    return qty;
+  }
+  function parseStockLines(input,items,inventory={},addMode=false){
+    const seen=new Set();
+    return String(input).split(/\r?\n/).flatMap((raw,i)=>{
+      const text=raw.normalize("NFKC").trim(),line=i+1;
+      if(!text)return [];
+      try{
+        if(text.length>512)throw Error("한 줄에 품목 한 가지씩 입력해 주세요.");
+        if(/[-−]\s*\d/.test(text))throw Error("재고는 음수가 될 수 없어요.");
+        const pair=text.match(/^(.+?)(?:\s*[:=×*xX]\s*|\s+)(\d[\d.,십백천만억조]*(?:\s*(?:세트|셋트|셋)(?:\s*\+?\s*[\d,]+)?)?\s*개?(?:\s*\(\s*[\d,]+\s*개\s*\))?)$/)
+          ||text.match(/^(.+?)(\d[\d.,십백천만억조]*\s*(?:개|세트|셋트|셋)(?:\s*\+?\s*[\d,]+\s*개?)?(?:\s*\(\s*[\d,]+\s*개\s*\))?)$/);
+        if(!pair||exactItem(normalizeName(text),items))throw Error("품목 뒤에 수량을 적어 주세요. 예) 모터 8세트");
+        const item=resolveName(pair[1],items),qty=parseQuantity(pair[2]),before=inventory[item]||0;
+        if(seen.has(item))throw Error(item+" 수량은 한 줄로 합쳐 주세요.");
+        const after=addMode?before+qty:qty;
+        if(!Number.isSafeInteger(after))throw Error("합친 수량이 너무 큽니다.");
+        seen.add(item);
+        return [{line,item,qty,before,after}];
+      }catch(err){return [{line,error:err.message}];}
+    });
   }
   function topology(ids, map) {
     const seen = new Set(), visiting = new Set(), ordered = [];
@@ -240,13 +295,17 @@
     total.sequence=topology(Object.keys(total.roots),map);
     return total;
   }
-  function createQuotes(map, prices) {
+  function createQuotes(map, prices, options = {}) {
+    const priced=(p,k)=>finite(p?.[k])&&p[k+"Certainty"]!=="미확인";
     const cache = new Map();
     function sell(id) {
       if (cache.has(id)) return cache.get(id);
       const p = prices[id] || {}, item = map.get(id);
       let q;
-      if (finite(p.sell)) q = {value:p.sell, estimated:p.sellCertainty !== "확인", missing:[]};
+      if (priced(p,"sell")) q = {value:p.sell, estimated:p.sellCertainty !== "확인", missing:[]};
+      else if(options.blockEstimate&&id==="다이아몬드"&&priced(prices["다이아몬드 블록"],"sell")){
+        q={value:prices["다이아몬드 블록"].sell/9,estimated:true,missing:[]};
+      }
       else if (item && Object.keys(item.inputs).length) {
         const parts = Object.entries(item.inputs).map(([child,n]) => [sell(child),n]);
         const missing = unique(parts.flatMap(([x]) => x.missing));
@@ -257,8 +316,10 @@
     }
     function buy(id) {
       const p = prices[id] || {};
-      if (finite(p.buy)) return {value:p.buy, estimated:p.buyCertainty !== "확인", missing:[]};
-      if (finite(p.market)) return {value:p.market, estimated:true, missing:[]};
+      if (priced(p,"buy")) return {value:p.buy, estimated:p.buyCertainty !== "확인", missing:[]};
+      if (priced(p,"market")) return {value:p.market, estimated:true, missing:[]};
+      const sample=options.market?.[id];
+      if (sample?.kind==="일반" && finite(sample.price) && sample.price>0) return {value:sample.price,estimated:true,missing:[]};
       return {value:null, estimated:false, missing:[id]};
     }
     return {sell,buy};
@@ -282,12 +343,17 @@
     const values = orders.filter(o => o.active !== false).map(revenue);
     return values.every(finite) ? sum(values) : null;
   }
-  function financial(receipt, roots, purchases, used, quotes) {
-    const buy = valueOf(purchases, quotes.buy), held = valueOf(used, quotes.sell), npc = valueOf(roots, quotes.sell);
+  function financial(receipt, roots, purchases, used, quotes, gather=false) {
+    const buy=valueOf(gather?{}:purchases,quotes.buy),stock=valueOf(used,quotes.sell);
+    const gathered=valueOf(gather?purchases:{},quotes.sell);
+    const held=gather?{value:finite(stock.value)&&finite(gathered.value)?stock.value+gathered.value:null,
+      estimated:stock.estimated||gathered.estimated,missing:unique([...stock.missing,...gathered.missing])}:stock;
+    const npc = valueOf(roots, quotes.sell);
+    const cost=finite(buy.value)&&finite(held.value)?buy.value+held.value:null;
     const net = finite(receipt) && finite(buy.value) ? receipt - buy.value : null;
     const gain = finite(net) && finite(held.value) ? net - held.value : null;
     const npcDiff = finite(receipt) && finite(npc.value) ? receipt - npc.value : null;
-    return {receipt,buy,held,npc,net,gain,npcDiff,rate:finite(npcDiff) && npc.value > 0 ? 100 * npcDiff / npc.value : null, cashRate:finite(net) && buy.value > 0 ? 100 * net / buy.value : null};
+    return {receipt,buy,held,stock,gathered,gather,cost,npc,net,gain,npcDiff,rate:finite(npcDiff) && npc.value > 0 ? 100 * npcDiff / npc.value : null, cashRate:finite(net) && buy.value > 0 ? 100 * net / buy.value : null};
   }
   function usedSupplies(p) {
     const result = {...p.used};
@@ -308,7 +374,7 @@
     return plan(Object.entries(targets).map(([item,qty],i) => ({key:"alt"+i,item,qty})),map,inventory,prepared);
   }
   function questCases(quests, item, qty) { return quests.filter(q => q.item === item && q.qty === qty); }
-  const api = {finite, positiveInt, unique, sum, has, catalog, sets, normalizeName, resolveName, parseMoney, parseLine, topology, plan, stagePlan, planOrder, orderPlans, createQuotes, valueOf, revenue, unitPrice, combineRevenue, financial, usedSupplies, partsAlternative, questCases};
+  const api = {finite, positiveInt, unique, sum, has, catalog, sets, normalizeName, resolveName, parseMoney, parseLine, parseOrderLines, parseQuantity, parseStockLines, topology, plan, stagePlan, planOrder, orderPlans, createQuotes, valueOf, revenue, unitPrice, combineRevenue, financial, usedSupplies, partsAlternative, questCases};
   root.MV = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);
