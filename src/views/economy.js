@@ -7,7 +7,7 @@
   function deliveryContext(){
     const c=calc(),gather=prefs.basis==="gather";
     if(prefs.basis==="buy")return c;
-    const quotes=E.createQuotes(c.map,S.data.prices,{blockEstimate:gather,market:prefs.basis==="market"?window.MV_MARKET:null});
+    const quotes=E.createQuotes(c.map,S.data.prices,{blockEstimate:gather,market:prefs.basis==="market"?E.ordinaryTrades:null});
     const cash=E.financial(c.cash.receipt,c.p.roots,c.p.purchases,E.usedSupplies(c.p),quotes,gather);
     return {...c,quotes,cash,gather};
   }
@@ -97,7 +97,7 @@
     const missing=E.unique(rows.flatMap(r=>[...r.cash.buy.missing,...r.cash.held.missing]));
     const gather=prefs.basis==="gather";
     const hint=gather?"직접 수급할 재료는 NPC 판매가로 평가해요. 수급 시간은 제외해요.":
-      prefs.basis==="market"?"NPC 구매가와 저장 시세가 없으면 "+window.MV_MARKET_DATE+" 기준 일반 거래 평균을 사용해요.":"NPC 구매가를 우선하고, 없으면 저장한 시세를 사용해요.";
+      prefs.basis==="market"?"NPC 구매가와 저장 시세가 없으면 "+E.marketDates.join(" ~ ")+"에 기록한 일반 거래 평균을 사용해요.":"NPC 구매가를 우선하고, 없으면 저장한 시세를 사용해요.";
     const diamond=gather&&rows.some(r=>r.job.purchases["다이아몬드"]||r.job.used["다이아몬드"]||r.job.readyUsed["다이아몬드"]);
     const estimate=diamond&&!E.finite(S.data.prices["다이아몬드"]?.sell)&&E.finite(S.data.prices["다이아몬드 블록"]?.sell);
     const canGather=!gather&&rows.some(r=>r.cash.buy.missing.length);
@@ -218,4 +218,3 @@
   W.compactComparison=()=>{const c=calc(),f={...c,orders:c.active};return comparePanel(f,alternative(f),true);};
   Object.assign(W,{localDate});
 })(window.W);
-

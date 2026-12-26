@@ -12,10 +12,10 @@
     const s=S.data,rows=s.items.filter(i=>v.dataGroup==="전체"||i.group===v.dataGroup);
     return `<section class="panel">${panelHead("book","품목 도감",btn("품목 추가","newItem","","btn soft","add"))}
     <div class="table-toolbar">${searchBox(".catalog-row","dataFilter",v.dataFilter,"품목명·등급 검색")}${select("group",["전체",...S.groups],v.dataGroup,'data-change="dataGroup" aria-label="품목 분류"')}<span class="data-count" data-count-for=".catalog-row">${rows.filter(i=>match(i,v.dataFilter)).length}종</span></div><div class="tbl-wrap"><table class="catalog-table"><thead><tr><th>품목</th><th>제작 설비</th><th>1회 생산 / 시간</th><th class="num">NPC 구매가</th><th class="num">NPC 판매가</th><th class="num">유저 시세</th><th class="num">관리</th></tr></thead><tbody>${rows.map(i=>{
-      const p=s.prices[i.id]||{},f=s.favorites.includes(i.id),ref=window.MV_MARKET[i.id];
+      const p=s.prices[i.id]||{},f=s.favorites.includes(i.id),ref=E.tradesFor(i.id);
       const capacity=W.tankCapacity(i);
       return `<tr class="catalog-row" data-search="${searchData(i)}" ${match(i,v.dataFilter)?"":"hidden"}><td><div class="item-cell">${itemPic(i.id,"sm")}<div><button class="tree-name" data-a="item" data-id="${esc(i.id)}">${esc(W.tankName(i.id))}</button><div class="data-meta">${esc(i.group)}${capacity?" · "+capacity:""}</div></div></div></td><td data-label="제작 설비">${esc(i.station)}</td><td data-label="1회 생산 / 시간">${i.station==="직접 조달"?"—":number(i.out)+"개 / "+(i.sec===null?"미확인":time(i.sec))}</td>
-      ${["buy","sell","market"].map(k=>`<td class="num" data-label="${priceLabels[k]}"><button type="button" class="link-btn" data-a="priceEditor" data-id="${esc(i.id)}" aria-label="${esc(i.id+" "+priceLabels[k]+" 수정")}">${E.finite(p[k])?money(p[k]):"입력"}</button>${k==="market"&&ref?`<div class="data-meta"><button class="market-reference" type="button" data-a="marketInfo" data-id="${esc(i.id)}">${esc(ref.kind)} 평균 ${money(ref.price)}</button></div>`:""}${k==="sell"&&qualityPriceText(p)?`<div class="data-meta">${esc(qualityPriceText(p))}</div>`:""}</td>`).join("")}
+      ${["buy","sell","market"].map(k=>`<td class="num" data-label="${priceLabels[k]}"><button type="button" class="link-btn" data-a="${k==="market"?"marketEditor":"priceEditor"}" data-id="${esc(i.id)}" aria-label="${esc(i.id+" "+priceLabels[k]+" 수정")}">${E.finite(p[k])?money(p[k]):"입력"}</button>${k==="market"&&ref.length?`<div class="data-meta"><button class="market-reference" type="button" data-a="marketInfo" data-id="${esc(i.id)}">${ref.length>1?"거래 기록 "+ref.length+"종":esc(ref[0].kind)+" 평균 "+money(ref[0].price)}</button></div>`:""}${k==="sell"&&qualityPriceText(p)?`<div class="data-meta">${esc(qualityPriceText(p))}</div>`:""}</td>`).join("")}
       <td><div class="catalog-tools">${iconBtn(f?"즐겨찾기 해제":"즐겨찾기 추가","favorite",i.id,"star",f?"on":"")}${iconBtn("품목 설정","editItem",i.id,"edit")}</div></td></tr>`;
     }).join("")}</tbody></table></div><div class="empty" data-empty-for=".catalog-row" ${rows.some(i=>match(i,v.dataFilter))?"hidden":""}>검색 조건에 맞는 품목이 없어요.</div></section>`;
   }
@@ -79,24 +79,34 @@
       if(mode!=="기술대"){if(s.techTasks)s.techTasks=s.techTasks.filter(t=>t.item!==id);s.fleet.tech.forEach(g=>g.targets=g.targets.filter(x=>x!==id));}
     },"품목 데이터를 저장했어요.");
   };
-  const allPrices={...priceLabels,...Object.fromEntries(qualityPrices)};
-  const defaultState=(p,k)=>E.finite(p[k])&&p[k+"Certainty"]?p[k+"Certainty"]:k==="market"?"추정":"확인";
+  const marketTiers=Object.entries(E.marketFields).filter(([,k])=>k!=="market").map(([g,k])=>[k,g]);
+  const allPrices={...priceLabels,...Object.fromEntries(qualityPrices),...Object.fromEntries(marketTiers)};
+  const defaultState=(p,k)=>E.finite(p[k])&&p[k+"Certainty"]?p[k+"Certainty"]:k.startsWith("market")?"추정":"확인";
   function priceMetadata(p,k){
     return lab("확정 여부",select(k+"Certainty",S.states,defaultState(p,k)))+
       lab("출처",input(k+"Source",p[k+"Source"]||"","text",'placeholder="게임 화면, 거래 기록, URL"'))+
       lab("확인일",input(k+"Checked",p[k+"Checked"]||"","date"));
   }
-  actions.priceEditor=id=>{
+  actions.marketEditor=id=>actions.priceEditor(id,null,true);
+  actions.priceEditor=(id,el,marketFirst=false)=>{
     const p=S.data.prices[id]||{};
-    const unit=(key,label)=>fieldNum(key,p[key]??"",label+" (C)",'min="0" step="any" placeholder="미확인" data-price-value');
-    const tiers=qualityPrices.map(([key,label])=>`<div>${unit(key,label+" 단가")}
-      <details class="tier-source"><summary>${label} 출처 · ${E.finite(p[key])?esc(p[key+"Certainty"]||"미입력"):"미입력"}</summary>
-        ${priceMetadata(p,key)}</details></div>`).join("");
+    const item=calc().map.get(id),jewelry=item.group==="세공";
+    const unit=(key,label,sample)=>fieldNum(key,p[key]??"",label+" (C)",'min="0" step="any" placeholder="'+(sample?.price>0?"평균 "+number(sample.price):"미확인")+'" data-price-value');
+    const extra=marketTiers.filter(([key,grade])=>E.finite(p[key])||(jewelry?E.rarities.includes(grade):E.grades.includes(grade)&&E.hasGrade(item,p)));
+    const tiers=entries=>entries.map(([key,label])=>{
+      const sample=key.startsWith("market")?E.tradeFor(id,label):null;
+      return `<div>${unit(key,label+" 단가",sample)}
+        <details class="tier-source"><summary>${label} 출처 · ${E.finite(p[key])?esc(p[key+"Certainty"]||"미입력"):"미입력"}</summary>
+          ${priceMetadata(p,key)}</details></div>`;
+    }).join("");
+    const groups=Object.keys(priceLabels);
+    if(marketFirst)groups.unshift(groups.pop());
     dialog(id+" 설정",editorTabs(id,"prices")+`<form data-form="prices" data-id="${esc(id)}" class="form-stack">
       <p class="note">단가를 바꾸면 출처와 날짜가 ‘사용자 입력’과 오늘로 바뀌어요. 직접 수정할 수 있어요. 미확인 가격은 계산에서 제외해요.</p>
-      ${Object.keys(priceLabels).map(k=>`<section class="detail-box"><h3>${esc(priceLabels[k])} · 개당</h3>
-        <div class="form-grid space-top">${unit(k,k==="sell"?"일반·기본 단가":"단가")}${priceMetadata(p,k)}</div>
-        ${k==="sell"?`<div class="form-grid space-top">${tiers}</div>`:""}</section>`).join("")}
+      ${groups.map(k=>`<section class="detail-box"><h3>${esc(priceLabels[k])} · 개당</h3>
+        ${k==="market"?'<p class="note">직접 저장한 가격을 먼저 써요. 비우면 같은 등급의 거래 평균을 사용해요. 각인은 별도로 비교해요.</p>':""}
+        <div class="form-grid space-top">${unit(k,k==="sell"||k==="market"?"일반·기본 단가":"단가",k==="market"?E.tradeFor(id):null)}${priceMetadata(p,k)}</div>
+        ${k==="sell"||k==="market"&&extra.length?`<div class="form-grid space-top">${tiers(k==="sell"?qualityPrices:extra)}</div>`:""}</section>`).join("")}
       <div class="form-actions">${submit("가격 저장")}</div></form>`,true);
   };
   document.addEventListener("input",event=>{
@@ -113,6 +123,7 @@
   forms.prices=(d,f)=>change(s=>{
     const id=f.dataset.id,p=s.prices[id]||{};
     for(const [k,label] of Object.entries(allPrices)){
+      if(!d.has(k))continue;
       const n=maybeNum(d.get(k),label),certainty=d.get(k+"Certainty");
       const source=String(d.get(k+"Source")).trim(),date=d.get(k+"Checked");
       if(n===(p[k]??null)&&source===(p[k+"Source"]||"")&&date===(p[k+"Checked"]||"")&&certainty===defaultState(p,k))continue;
@@ -162,4 +173,3 @@
   };
   actions.confirmRestore=()=>{if(!pending)return;S.restore(pending);pending=null;close();W.resetOrderDrafts?.();W.resetStockDrafts?.();W.resetEquipmentDrafts?.();W.resetSaleDraft?.();v.expanded.clear();v.dataGroup="전체";v.focusOrder="";render();toast("백업 데이터를 복원했어요.");};
 })(window.W);
-

@@ -11,7 +11,7 @@
   const groups=["완제품","기술 부품","기반 설비",...processingGroups.map(({group})=>group),"원재료","운영 물품","상점 물품"];
   const stations=["기술대","가공대","직접 조달"];
   const states=["확인","추정","미확인"];
-  const priceFields=["buy","sell","sellHigh","sellTop","market"];
+  const priceFields=["buy","sell","sellHigh","sellTop",...Object.values(E.marketFields)];
   const catalogAdditions=[...root.MV_PROCESSING_ITEMS,...root.MV_SHOP_ITEMS];
   const tanks=root.MV_SEED.items.filter(item=>item.materialBin||item.fuelBin);
   const demo=()=>({key:"sample",item:"스프링클러 III",qty:3,amount:6000000,basis:"total",active:true,demo:true});
@@ -124,8 +124,15 @@
       if(!valid(s.processing.item))s.processing.item=s.auto?.item;
     }
     const a=s.processing;
-    if(!plain(a)||!valid(a.item)||!E.positiveInt(a.qty)||a.qty>1000000000||!["normal","success","other"].includes(a.mode)||
-       !["held","buy"].includes(a.basis)||![0,1,2].includes(a.grade)||typeof a.estimates!=="boolean")fail("가공 수익의 품목·수량·조건을 확인해 주세요.");
+    if(!plain(a))fail("가공 수익 설정을 확인해 주세요.");
+    // Existing v1 backups predate the sales channel, fee and minimum sample size.
+    if(a.channel===undefined)a.channel="npc";
+    if(a.fee===undefined)a.fee=0;
+    if(a.minTrades===undefined)a.minTrades=1;
+    if(!["npc","market","best"].includes(a.channel)||!nonneg(a.fee)||a.fee>=100||![1,5].includes(a.minTrades))
+      fail("가공 판매 기준과 수수료율, 거래 건수를 확인해 주세요.");
+    if(!valid(a.item)||!E.positiveInt(a.qty)||a.qty>1000000000||!["normal","success","other"].includes(a.mode)||
+       !["held","buy","market"].includes(a.basis)||![0,1,2].includes(a.grade)||typeof a.estimates!=="boolean")fail("가공 수익의 품목·수량·조건을 확인해 주세요.");
     for(const [id,cost] of entries(a.extra,"가공 추가 비용")){
       if(!valid(id)||!nonneg(cost))fail("가공 비용은 0 이상의 숫자로 입력해 주세요.");
     }

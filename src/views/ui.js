@@ -150,7 +150,9 @@
     <section>${itemPic("전기선")}<div><h3>가진 재료를 반영하세요</h3>
       <p>재고에 적은 수량은 주문 순서대로 한 번씩 사용해요. 제작 목록에서 숫자를 누르면 그 단계만 고칠 수 있어요. 같은 재료를 여러 곳에 쓰면 ‘합계’에서 사용처를 볼 수 있어요.</p>${btn("재고 관리 열기","windowNav","inv","btn tiny")}</div></section>
     <section>${itemPic("금 주괴")}<div><h3>이득을 비교하세요</h3>
-      <p>납품 비교에서 제안별로 같은 재고를 적용하거나 모든 주문을 함께 계산해요. 가공 수익에서는 재료 등급과 숙련도를 바꿔 결과를 비교하세요. 시세는 화면에 적힌 날짜의 거래 기록이에요.</p>${btn("납품 비교 열기","windowNav","profit","btn tiny")}</div></section>
+      <p>납품 비교에서 제안별로 같은 재고를 적용하거나 모든 주문을 함께 계산해요. 제안별 개당가와 이득을 비교해 보세요.</p>${btn("납품 비교 열기","windowNav","profit","btn tiny")}</div></section>
+    <section>${itemPic("와인")}<div><h3>가공품을 어디에 팔지 비교하세요</h3>
+      <p>가공 수익에서 ‘와인’을 골라 ‘유저 시세’나 ‘높은 쪽’을 눌러 보세요. 등급별 판매가와 재료비를 비교할 수 있어요. 시세는 화면에 적힌 날짜의 거래 기록이에요.</p>${btn("가공 수익 열기","windowNav","analysis","btn tiny")} ${btn("시세표 열기","windowNav","market","btn tiny")}</div></section>
     <section>${itemPic("상자 분류 장치 I")}<div><h3>다른 기기로 옮길 때</h3>
       <p>저장한 데이터는 이 브라우저에 있어요. 파일 위치나 브라우저를 바꾸기 전에 JSON 백업을 받고 다음 계산기에서 ‘설정 → 설비·백업’으로 복원하세요.</p>${btn("JSON 백업 받기","backup","","btn tiny","download")}</div></section>
     </div>`);
@@ -286,4 +288,3 @@
   window.addEventListener("storage",e=>{if(e.key===S.storageKey)run(()=>{if(S.sync()){close();W.resetStockDrafts?.();render();toast("다른 창의 변경을 반영했어요.");}});});
   root.W={E,S,v,afterRender:{},copyList,pageNames,pageFromLocation,ic,esc,btn,iconBtn,itemPic,number,money,rate,time,tankCapacity,tankName,tag,opt,select,lab,input,fieldNum,optionsList,metric,panelHead,empty,lead,source,row,submit,actions,forms,changes,views,calc,toast,dialog,close,error,render,navigate,change,asInt,maybeNum,searchFilter};
 })(window);
-

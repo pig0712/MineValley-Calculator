@@ -3,7 +3,8 @@ const assert=require("node:assert/strict");
 global.window=global;
 let stored=null;
 global.localStorage={getItem:()=>stored,setItem:(_,value)=>{stored=value;}};
-require("../src/data/seed.js");require("../src/data/prices.js");require("../src/core/engine.js");require("../src/core/machines.js");require("../src/core/processing.js");require("../src/core/store.js");
+require("../src/data/seed.js");require("../src/data/prices.js");require("../src/core/engine.js");require("../src/core/machines.js");require("../src/data/market.js");require("../src/data/trades.js");require("../src/core/market.js");
+require("../src/core/processing.js");require("../src/core/store.js");
 const E=global.MV,S=global.MVStore,s=S.initial(),map=E.catalog(s.items);
 let passed=0;
 function test(label,fn){fn();passed++;console.log("✓ "+label);}
@@ -574,5 +575,178 @@ test("공유용 파일은 외부 스크립트·스타일·이미지 없이 실�
     fs.rmdirSync(dir);
   }
 });
+test("시세 기록 325개는 품목, 등급, 각인별로 유일하며 실제 거래 범위를 벗어나지 않는다",()=>{
+  const records=global.MV_GRADE_TRADES;
+  assert.equal(records.length,325);
+  assert.equal(new Set(records.map(t=>[t.id,t.grade,t.effect].join("|"))).size,records.length);
+  assert.equal(records.filter(t=>t.effect).length,132);
+  assert.equal(records.filter(t=>t.count===1).length,100);
+  assert.equal(records.filter(t=>!t.price).length,1);
+  for(const r of records){
+    assert.ok(r.min>=0&&r.min<=r.price&&r.price<=r.max,r.id);
+    assert.ok([r.price,r.min,r.max,r.count].every(Number.isSafeInteger),r.id);
+    assert.ok(r.count>=1&&r.count<=30&&Object.hasOwn(E.marketFields,r.grade),r.id);
+    assert.equal(r.kind,r.effect?"각인":r.grade);
+    assert.equal(r.date,"2026-12-27");
+    assert.match(r.last,/^\d\d-\d\d \d\d:\d\d$/);
+  }
+});
+test("전날 시세는 빠진 등급만 보완하고, 일반 커피와 각인 가격은 합치지 않는다",()=>{
+  assert.equal(E.marketIds.length,209);
+  assert.equal(E.marketIds.flatMap(E.tradesFor).length,419);
+  assert.deepEqual(E.marketIds.filter(id=>!map.has(id)).sort(),["가공품 세트","오로라꽃"]);
+  for(const id of E.marketIds){
+    const group=E.tradesFor(id);
+    assert.equal(group.length,new Set(group.map(t=>t.at)).size);
+    assert.equal(group.length,new Set(group.map(t=>t.kind+"|"+t.effect)).size);
+    for(const t of group)if(!t.effect)assert.equal(E.tradeFor(id,t.grade),t);
+  }
+  assert.equal(E.tradeFor("커피").date,"2026-12-26");
+  assert.equal(E.ordinaryTrades["커피"].price,217);
+  assert.equal(E.tradeFor("와인").date,"2026-12-27");
+  assert.equal(E.tradeFor("와인").count,30);
+  assert.equal(E.tradesFor("라벤더 티").length,11);
+  for(const id of ["라벤더 티","초심의 반지","믹스드 그릴"]){
+    assert.equal(E.ordinaryTrades[id],undefined);
+    assert.equal(E.marketQuote(s,id),null);
+  }
+  assert.ok(Object.values(E.ordinaryTrades).every(t=>t.kind==="일반"&&!t.effect&&t.price>0));
+  assert.equal(E.marketQuote(s,"커피","각인"),null);
+  assert.equal(E.marketQuote(s,"커피","알 수 없음"),null);
+});
+test("와인 일반 재료와 Lv.1 기준으로 품질 확률과 실수령액을 계산하고 판매 수수료를 분리한다",()=>{
+  const state=S.initial(),p=state.processing;
+  const npc=analyze(state,"와인");
+  assert.deepEqual([npc.cost,npc.revenue,npc.gain,npc.marketRevenue],[7060,9620,2560,12245]);
+  p.channel="market";
+  const market=analyze(state,"와인");
+  assert.deepEqual(market.tiers.map(t=>t.price),[10686,15729,16651]);
+  assert.deepEqual(market.tiers.map(t=>t.gain),[3626,8669,9591]);
+  assert.deepEqual(market.tiers.map(t=>t.chance),[.7,.25,.05]);
+  assert.equal(market.gain,5185);
+  near(market.rate,5185/7060*100);
+  p.fee=5;
+  const fees=analyze(state,"와인");
+  near(fees.marketRevenue,11632.75);
+  near(fees.gain,4572.75);
+  assert.equal(fees.npcRevenue,9620);
+  near(E.saleOffer(fees,12000,5).npcDiff,12000*.95-9620);
+  p.channel="npc";
+  assert.equal(analyze(state,"와인").gain,2560);
+  assert.equal(state.prices["와인"].market,undefined);
+});
+test("높은 쪽은 품질별로 수수료를 뺀 가격을 비교하고 다른 등급을 대신 쓰지 않는다",()=>{
+  const state=S.initial(),p=state.processing;
+  p.channel="market";
+  const coffee=analyze(state,"커피");
+  assert.deepEqual(coffee.missingGrades,["상급","최상급"]);
+  assert.deepEqual([coffee.revenue,coffee.gain,coffee.rate,coffee.hourly],[null,null,null,null]);
+  assert.equal(coffee.tiers[0].gain,17);
+  assert.equal(analyze(state,"커피",{...p,mode:"other"}).gain,17);
+  p.channel="best";
+  near(analyze(state,"커피").revenue,176.4);
+  assert.deepEqual(analyze(state,"커피").tiers.map(t=>t.user),[true,false,false]);
+  p.fee=18;
+  const a=analyze(state,"와인");
+  assert.deepEqual(a.tiers.map(t=>t.user),[false,true,true]);
+  near(a.revenue,8850*.7+15729*.82*.25+16651*.82*.05);
+  assert.ok(a.revenue>Math.max(a.npcRevenue,a.marketRevenue));
+});
+test("소수 거래를 끄거나 0 C 기록을 발견하면 평균 단가로 자동 계산하지 않는다",()=>{
+  const state=S.initial(),p=state.processing;
+  p.channel="market";
+  const egg=analyze(state,"계란 후라이");
+  assert.equal(egg.tiers[2].market.count,4);
+  assert.equal(egg.thinSample,true);
+  near(egg.revenue,2983.75);
+  p.minTrades=5;
+  const filtered=analyze(state,"계란 후라이");
+  assert.deepEqual(filtered.missingGrades,["최상급"]);
+  assert.equal(filtered.gain,null);
+  assert.equal(E.tradeFor("계란 후라이","최상급").price,3257);
+  const mix=analyze(state,"믹스드 그릴");
+  assert.equal(mix.tiers[0].price,null);
+  assert.equal(E.tradeFor("믹스드 그릴").price,0);
+  p.channel="best";
+  const best=analyze(state,"계란 후라이");
+  near(best.revenue,1807*.7+6224*.25+375*.05);
+  assert.equal(best.thinSample,false);
+});
+test("등급별 저장 가격은 거래 평균에 우선하며 미확인과 삭제는 원래 기록으로 되돌린다",()=>{
+  const state=S.initial(),wine=state.prices["와인"];
+  state.processing.channel="market";
+  wine.marketHigh=30000;
+  wine.marketHighCertainty="확인";
+  wine.marketHighChecked="2026-12-20";
+  assert.equal(E.marketQuote(state,"와인","상급",5).manual,true);
+  near(analyze(state,"와인").gain,5185+(30000-15729)*.25);
+  assert.equal(E.tradeFor("와인","상급").price,15729);
+  wine.marketHighCertainty="미확인";
+  assert.equal(analyze(state,"와인").gain,5185);
+  wine.marketHigh=null;
+  assert.equal(E.marketQuote(state,"와인","상급").price,15729);
+  assert.equal(E.marketQuote(state,"스프링클러 III").price,2616904);
+  state.prices["스프링클러 III"].market=3200000;
+  assert.equal(E.marketQuote(state,"스프링클러 III").price,3200000);
+});
+test("세공 등급은 해당 등급을 얻은 경우에만 이득을 표시하고 기대 이득을 만들지 않는다",()=>{
+  const state=S.initial(),p=state.processing;
+  p.channel="market";
+  const ring=analyze(state,"초심의 반지");
+  assert.deepEqual(ring.rarities.map(t=>t.price),[708533,1217777,1774999,6000000]);
+  assert.deepEqual(ring.rarities.map(t=>t.name),E.rarities);
+  assert.ok(ring.rarities.every(t=>t.chance===null));
+  assert.deepEqual([ring.cost,ring.gain,ring.hourly,ring.marketRevenue],[3885,null,null,null]);
+  assert.equal(ring.rarities[0].gain,704648);
+  p.fee=5;p.minTrades=5;
+  const subset=analyze(state,"초심의 반지");
+  near(subset.rarities[0].gain,708533*.95-3885);
+  assert.equal(subset.rarities[3].gain,null);
+  const price=state.prices["초심의 반지"]||={};
+  price.marketLegend=4000000;
+  near(analyze(state,"초심의 반지").rarities[3].gain,4000000*.95-3885);
+  assert.equal(analyze(state,"초심의 반지").gain,null);
+});
+test("재료 시세는 같은 등급만 쓰고 직접 입력한 매입가는 0 C도 허용한다",()=>{
+  const state=S.initial(),p=state.processing;
+  p.basis="market";
+  assert.equal(analyze(state,"라벤더 티").cost,9698);
+  assert.equal(analyze(state,"초심의 반지").cost,66669);
+  p.grade=1;
+  assert.equal(analyze(state,"라벤더 티").cost,null);
+  p.costs["라벤더"]=[null,0,null];
+  assert.equal(analyze(state,"라벤더 티").cost,0);
+  assert.equal(analyze(state,"라벤더 티").rate,null);
+  p.grade=0;
+  assert.equal(analyze(state,"와인").cost,null);
+  p.costs["설탕"]=[25,null,null];
+  assert.equal(analyze(state,"와인").cost,4*3285+2*25);
+});
+test("투입 재료 비교와 추천 배분에도 판매 기준과 수수료를 적용한다",()=>{
+  const state=S.initial(),p=state.processing;
+  p.channel="market";
+  const a=analyze(state,"와인"),rows=E.compareInputGrades(state,map,a);
+  [5185,2610.6,36.2].forEach((n,i)=>near(rows[i].value.gain,n));
+  const best=E.bestQualityMix(state,map,a);
+  assert.equal(best.value.gain,5185);
+  assert.deepEqual(best.mixes,{"포도":[4,0,0]});
+  p.fee=5;
+  near(E.bestQualityMix(state,map,analyze(state,"와인")).value.gain,4572.75);
+  assert.equal(E.bestQualityMix(state,map,analyze(state,"라벤더 티")),null);
+});
+test("가공 판매 설정은 기존 백업에서 기본값으로 시작하고 잘못된 입력을 거부한다",()=>{
+  const state=S.initial(),p=state.processing;
+  delete p.fee;delete p.channel;delete p.minTrades;
+  state.inv["레드스톤"]=2304;
+  S.check(state);
+  assert.deepEqual([p.channel,p.fee,p.minTrades,state.inv["레드스톤"]],["npc",0,1,2304]);
+  Object.assign(p,{channel:"best",fee:3.25,minTrades:5,basis:"market"});
+  state.prices["커피"].marketTop=1000;
+  S.check(JSON.parse(JSON.stringify(state)));
+  for(const [key,value] of [["channel","x"],["minTrades",2],["fee",-1],["fee",100],["fee",NaN]]){
+    assert.throws(()=>S.check({...state,processing:{...p,[key]:value}}));
+  }
+  state.prices["커피"].marketTop=-2;
+  assert.throws(()=>S.check(state));
+});
 console.log(passed+"개 검증 통과");
-
